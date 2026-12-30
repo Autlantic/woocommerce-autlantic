@@ -49,10 +49,17 @@ final class Blocks_Payment_Method extends AbstractPaymentMethodType
     public function get_payment_method_data(): array
     {
         return [
-            'title' => $this->settings['title'] ?? __('USDC (Autlantic)', 'autlantic-billing-for-woocommerce'),
-            'description' => $this->settings['description'] ?? '',
+            'title' => Order_Meta::resolved_checkout_title(
+                (string) ($this->settings['title'] ?? ''),
+            ),
+            'description' => Order_Meta::resolved_checkout_description(
+                (string) ($this->settings['description'] ?? ''),
+            ),
             'icon' => AUTLANTIC_WC_PLUGIN_URL . 'assets/img/mark-64.png',
-            'supports' => ['products', 'refunds'],
+            'supports' => Subscriptions::is_active()
+                ? array_values(array_unique(array_merge(['products', 'refunds'], Subscriptions::gateway_supports())))
+                : ['products', 'refunds'],
+            'maxAmountUsdc' => Gateway::max_amount_usdc(),
         ];
     }
 }

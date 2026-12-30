@@ -39,6 +39,16 @@ final class Plugin
         Subscriptions::init();
         Admin_Order_Meta::init();
         Admin_Tools::init();
+        add_action('woocommerce_check_cart_items', [Amount_Limit::class, 'maybe_checkout_notice']);
+        add_action('woocommerce_before_cart', [Amount_Limit::class, 'maybe_checkout_notice']);
+        add_action('woocommerce_before_checkout_form', [Amount_Limit::class, 'maybe_checkout_notice']);
+        add_action('woocommerce_store_api_cart_errors', [Amount_Limit::class, 'store_api_cart_errors'], 10, 2);
+        add_action(
+            'woocommerce_update_options_payment_gateways_autlantic',
+            static function (): void {
+                Amount_Limit::clear_cache();
+            },
+        );
     }
 
     /**

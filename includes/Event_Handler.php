@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Autlantic\WooCommerce;
 
+use Autlantic\Billing\Settlement;
+
 if (!defined('ABSPATH')) {
     exit;
 }
@@ -53,6 +55,27 @@ final class Event_Handler
             ? (float) $payment['amountUsdc']
             : (isset($payment['amount']) ? (float) $payment['amount'] : -1.0);
         $order_total = Order_Meta::amount_usdc($order);
+        $expected_token = Order_Meta::currency_supported($order)
+            ? Order_Meta::settlement_token($order)
+            : '';
+        $payload_token = $payment['settlementToken'] ?? '';
+        if ($expected_token !== '' && !Settlement::webhookTokenMatches($payload_token, $expected_token)) {
+            self::hold_order(
+                $order,
+                sprintf(
+                    'Autlantic payment.paid rejected (token_mismatch). Event %s vs order %s.',
+                    (string) $payload_token,
+                    $expected_token,
+                ),
+            );
+            Activity_Log::add([
+                'ok' => false,
+                'type' => 'payment.paid',
+                'message' => 'token_mismatch',
+            ]);
+
+            return;
+        }
 
         $checks = Order_Match::payment_paid_ok($paid_amount, $order_total, $event_link_id, $stored_link_id);
         if (($checks['ok'] ?? false) !== true) {
@@ -149,6 +172,28 @@ final class Event_Handler
         $invoice_id = (string) ($invoice['id'] ?? '');
         $order = self::find_order_from_invoice($invoice, $subscription_id);
         if ($order === null) {
+            return;
+        }
+
+        $expected_token = Order_Meta::currency_supported($order)
+            ? Order_Meta::settlement_token($order)
+            : '';
+        $payload_token = $invoice['settlementToken'] ?? '';
+        if ($expected_token !== '' && !Settlement::webhookTokenMatches($payload_token, $expected_token)) {
+            self::hold_order(
+                $order,
+                sprintf(
+                    'Autlantic invoice.paid rejected (token_mismatch). Event %s vs order %s.',
+                    (string) $payload_token,
+                    $expected_token,
+                ),
+            );
+            Activity_Log::add([
+                'ok' => false,
+                'type' => 'invoice.paid',
+                'message' => 'token_mismatch',
+            ]);
+
             return;
         }
 

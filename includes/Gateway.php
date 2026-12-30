@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Autlantic\WooCommerce;
 
 use Autlantic\Billing\AutlanticBillingException;
+use Autlantic\Billing\Settlement;
 
 if (!defined('ABSPATH')) {
     exit;
 }
 
 /**
- * WooCommerce payment gateway for Autlantic Billing (USDC on Base).
+ * WooCommerce payment gateway for Autlantic Billing (USDC or EURC on Base).
  */
 final class Gateway extends \WC_Payment_Gateway
 {
@@ -20,7 +21,7 @@ final class Gateway extends \WC_Payment_Gateway
         $this->id = 'autlantic';
         $this->method_title = __('Autlantic Billing', 'autlantic-billing-for-woocommerce');
         $this->method_description = __(
-            'Accept USDC on Base. Buyers pay via hosted Autlantic checkout. Funds settle to your merchant payout wallet.',
+            'Accept USDC or EURC on Base. Buyers pay via hosted Autlantic checkout. Funds settle to your merchant payout wallet.',
             'autlantic-billing-for-woocommerce',
         );
         $this->has_fields = false;
@@ -33,10 +34,14 @@ final class Gateway extends \WC_Payment_Gateway
         $this->init_form_fields();
         $this->init_settings();
 
-        $this->title = $this->get_option('title', __('USDC (Autlantic)', 'autlantic-billing-for-woocommerce'));
-        $this->description = $this->get_option(
-            'description',
-            __('Pay with USDC on Base. You will connect a wallet on Autlantic checkout.', 'autlantic-billing-for-woocommerce'),
+        $this->title = Order_Meta::resolved_checkout_title(
+            (string) $this->get_option('title', Order_Meta::default_checkout_title()),
+        );
+        $this->description = Order_Meta::resolved_checkout_description(
+            (string) $this->get_option(
+                'description',
+                Order_Meta::default_checkout_description(),
+            ),
         );
         $this->enabled = $this->get_option('enabled', 'no');
         $this->icon = AUTLANTIC_WC_PLUGIN_URL . 'assets/img/mark-64.png';
@@ -70,7 +75,7 @@ final class Gateway extends \WC_Payment_Gateway
         echo '<img src="' . esc_url(AUTLANTIC_WC_PLUGIN_URL . 'assets/img/wordmark.svg')
             . '" alt="Autlantic" style="height:28px;width:auto;margin:8px 0 4px;" />';
         echo '<p>' . esc_html__(
-            'USDC on Base. Customers pay on hosted Autlantic checkout. Funds settle to your payout wallet.',
+            'USDC or EURC on Base. Customers pay on hosted Autlantic checkout. Funds settle to your payout wallet.',
             'autlantic-billing-for-woocommerce',
         ) . '</p>';
         echo '<p><strong>' . esc_html__('Webhook URL', 'autlantic-billing-for-woocommerce') . '</strong><br /><code style="user-select:all;">'
@@ -94,16 +99,13 @@ final class Gateway extends \WC_Payment_Gateway
                 'title' => __('Title', 'autlantic-billing-for-woocommerce'),
                 'type' => 'text',
                 'description' => __('Shown to customers at checkout.', 'autlantic-billing-for-woocommerce'),
-                'default' => __('USDC (Autlantic)', 'autlantic-billing-for-woocommerce'),
+                'default' => Order_Meta::default_checkout_title(),
                 'desc_tip' => true,
             ],
             'description' => [
                 'title' => __('Description', 'autlantic-billing-for-woocommerce'),
                 'type' => 'textarea',
-                'default' => __(
-                    'Pay with USDC on Base. You will connect a wallet on Autlantic checkout.',
-                    'autlantic-billing-for-woocommerce',
-                ),
+                'default' => Order_Meta::default_checkout_description(),
             ],
             'api_key' => [
                 'title' => __('API key', 'autlantic-billing-for-woocommerce'),
@@ -171,15 +173,16 @@ final class Gateway extends \WC_Payment_Gateway
     }
 
     /**
-     * Absolute plugin ceiling (matches hosted KYC-approved max).
-     * Hosted API still rejects over 500 USDC until KYC is approved.
+     * Merchant USDC ceiling from hosted GET /v1/account (500 until KYC approved).
+     * Fail closed to 500 if the account response is unavailable.
      * Filter: autlantic_wc_max_amount_usdc
      */
     public static function max_amount_usdc(): float
     {
-        $max = (float) apply_filters('autlantic_wc_max_amount_usdc', 50000.0);
+        $merchant_max = Amount_Limit::max_amount_usdc();
+        $max = (float) apply_filters('autlantic_wc_max_amount_usdc', $merchant_max);
 
-        return $max > 0 ? $max : 50000.0;
+        return $max > 0 ? $max : Amount_Limit::FALLBACK;
     }
 
     public function is_available(): bool
@@ -196,8 +199,7 @@ final class Gateway extends \WC_Payment_Gateway
             return false;
         }
 
-        $currency = strtoupper(get_woocommerce_currency());
-        if (!in_array($currency, ['USD', 'USDC'], true)) {
+        if (!Order_Meta::store_currency_supported()) {
             return false;
         }
 
@@ -227,7 +229,7 @@ final class Gateway extends \WC_Payment_Gateway
 
         if (!Order_Meta::currency_supported($order)) {
             wc_add_notice(
-                __('Autlantic Billing only supports USD or USDC store currency.', 'autlantic-billing-for-woocommerce'),
+                __('Autlantic Billing supports USD, USDC, EUR, or EURC store currency.', 'autlantic-billing-for-woocommerce'),
                 'error',
             );
 
@@ -330,8 +332,12 @@ final class Gateway extends \WC_Payment_Gateway
         $stored_amount = Order_Meta::get($order, Order_Meta::LINK_AMOUNT);
         $amount_unchanged = $stored_amount !== ''
             && Order_Match::amount_matches((float) $stored_amount, $amount);
+        $token = Order_Meta::settlement_token($order);
+        $stored_token = Order_Meta::get($order, Order_Meta::SETTLEMENT_TOKEN);
+        $token_unchanged = $stored_token === $token
+            || ($stored_token === '' && $token === Settlement::TOKEN_USDC);
 
-        if ($existing_link_id !== '' && $existing_url !== '' && $amount_unchanged && !$order->is_paid()) {
+        if ($existing_link_id !== '' && $existing_url !== '' && $amount_unchanged && $token_unchanged && !$order->is_paid()) {
             $this->log(sprintf('Reusing payment link %s for order %d', $existing_link_id, $order->get_id()));
 
             return [
@@ -343,9 +349,11 @@ final class Gateway extends \WC_Payment_Gateway
         if ($amount > self::max_amount_usdc()) {
             throw new AutlanticBillingException(
                 sprintf(
-                    'Order total %.2f USDC is above the Autlantic maximum of %.0f USDC for this store.',
+                    'Order total %.2f %s is above the Autlantic maximum of %.0f %s for this store.',
                     $amount,
+                    $token,
                     self::max_amount_usdc(),
+                    $token,
                 ),
                 'validation',
             );
@@ -359,6 +367,7 @@ final class Gateway extends \WC_Payment_Gateway
 
         $body = [
             'amountUsdc' => $amount,
+            'settlementToken' => $token,
             'merchantRefPrefix' => $merchant_ref_prefix,
             'description' => sprintf('WooCommerce order #%s', $order->get_order_number()),
             'maxUses' => 1,
@@ -406,9 +415,14 @@ final class Gateway extends \WC_Payment_Gateway
         Order_Meta::set($order, Order_Meta::MERCHANT_REF, $merchant_ref_prefix);
         Order_Meta::set($order, Order_Meta::MODE, $billing->mode);
         Order_Meta::set($order, Order_Meta::LINK_AMOUNT, (string) $amount);
+        Order_Meta::set($order, Order_Meta::SETTLEMENT_TOKEN, $token);
         $order->update_status(
             'pending',
-            __('Awaiting USDC payment via Autlantic checkout.', 'autlantic-billing-for-woocommerce'),
+            sprintf(
+                /* translators: %s: USDC or EURC */
+                __('Awaiting %s payment via Autlantic checkout.', 'autlantic-billing-for-woocommerce'),
+                $token,
+            ),
         );
         $order->save();
 
@@ -434,6 +448,20 @@ final class Gateway extends \WC_Payment_Gateway
             );
         }
 
+        $token = Order_Meta::settlement_token($order);
+        if ($amount > self::max_amount_usdc()) {
+            throw new AutlanticBillingException(
+                sprintf(
+                    'Order total %.2f %s is above the Autlantic maximum of %.0f %s for this store.',
+                    $amount,
+                    $token,
+                    self::max_amount_usdc(),
+                    $token,
+                ),
+                'validation',
+            );
+        }
+
         $billing = Client_Factory::from_gateway($this, 'checkout');
         $merchant_ref = 'woo_sub_' . $order->get_id();
         $success_url = $this->get_return_url($order);
@@ -443,6 +471,7 @@ final class Gateway extends \WC_Payment_Gateway
             'merchantRef' => $merchant_ref,
             'customerWallet' => Order_Meta::PENDING_CUSTOMER_WALLET,
             'amountUsdc' => $amount,
+            'settlementToken' => $token,
             'interval' => $period['interval'],
             'intervalCount' => $period['intervalCount'],
             'successUrl' => $success_url,
@@ -479,11 +508,16 @@ final class Gateway extends \WC_Payment_Gateway
         Order_Meta::set($order, Order_Meta::CHECKOUT_URL, $checkout_url);
         Order_Meta::set($order, Order_Meta::MERCHANT_REF, $merchant_ref);
         Order_Meta::set($order, Order_Meta::MODE, $billing->mode);
+        Order_Meta::set($order, Order_Meta::SETTLEMENT_TOKEN, $token);
         Subscriptions::attach_ids_to_wcs_subscriptions($order, $subscription_id);
 
         $order->update_status(
             'pending',
-            __('Awaiting USDC subscription activation via Autlantic checkout.', 'autlantic-billing-for-woocommerce'),
+            sprintf(
+                /* translators: %s: USDC or EURC */
+                __('Awaiting %s subscription activation via Autlantic checkout.', 'autlantic-billing-for-woocommerce'),
+                $token,
+            ),
         );
         $order->save();
 
@@ -569,7 +603,15 @@ final class Gateway extends \WC_Payment_Gateway
         }
 
         if ($order->is_paid()) {
-            echo '<p>' . esc_html__('USDC payment received. Thank you.', 'autlantic-billing-for-woocommerce') . '</p>';
+            echo '<p>' . esc_html(
+                sprintf(
+                    /* translators: %s: USDC or EURC */
+                    __('%s payment received. Thank you.', 'autlantic-billing-for-woocommerce'),
+                    Order_Meta::currency_supported($order)
+                        ? Order_Meta::settlement_token($order)
+                        : Settlement::TOKEN_USDC,
+                ),
+            ) . '</p>';
 
             return;
         }
@@ -584,7 +626,15 @@ final class Gateway extends \WC_Payment_Gateway
             'autlantic-billing-for-woocommerce',
         ) . '</p>';
         echo '<p><a class="button" href="' . esc_url($checkout) . '">';
-        echo esc_html__('Complete USDC payment', 'autlantic-billing-for-woocommerce');
+        echo esc_html(
+            sprintf(
+                /* translators: %s: USDC or EURC */
+                __('Complete %s payment', 'autlantic-billing-for-woocommerce'),
+                Order_Meta::currency_supported($order)
+                    ? Order_Meta::settlement_token($order)
+                    : Settlement::TOKEN_USDC,
+            ),
+        );
         echo '</a></p>';
     }
 

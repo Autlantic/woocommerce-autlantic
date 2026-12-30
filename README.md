@@ -5,7 +5,7 @@
 <h1 align="center">Autlantic Billing for WooCommerce</h1>
 
 <p align="center">
-  <strong>USDC payments on Base</strong><br />
+  <strong>USDC or EURC payments on Base</strong><br />
   Official WooCommerce payment gateway: payment links, hosted checkout, webhooks, and optional subscriptions.
 </p>
 
@@ -18,9 +18,9 @@
 
 ---
 
-Part of [Autlantic Payments SDK](https://github.com/Autlantic/payments-sdk). Depends on [`autlantic/billing`](../../sdks/php). Distribution zip: [woocommerce-autlantic releases](https://github.com/Autlantic/woocommerce-autlantic/releases) (**1.1.7**).
+Part of [Autlantic Payments SDK](https://github.com/Autlantic/payments-sdk). Depends on [`autlantic/billing`](../../sdks/php). Distribution zip: [woocommerce-autlantic releases](https://github.com/Autlantic/woocommerce-autlantic/releases) (published **1.1.8**; this tree is **1.1.9**).
 
-USDC settles to your Billing account (payout wallet) in the Autlantic portal. Autlantic does not custody checkout funds.
+USD/USDC settle USDC. EUR/EURC settle EURC. Funds settle to your Billing payout wallet. Autlantic does not custody checkout funds.
 
 ## Why this plugin
 
@@ -32,10 +32,10 @@ Same hosted Billing API as Magento and the PHP SDK — create a payment link, re
 
 ```bash
 bash integrations/woocommerce/bin/package.sh
-# → integrations/woocommerce/dist/autlantic-billing-1.1.7.zip
+# → integrations/woocommerce/dist/autlantic-billing-1.1.9.zip
 ```
 
-Install from [WordPress.org](https://wordpress.org/plugins/autlantic-billing-for-woocommerce/) (**1.1.7**), or upload the vendored zip from [GitHub releases](https://github.com/Autlantic/woocommerce-autlantic/releases). The zip vendors `autlantic/billing` (no Composer on the store).
+Install from [WordPress.org](https://wordpress.org/plugins/autlantic-billing-for-woocommerce/) (**1.1.8** until 1.1.9 is published), or upload the vendored zip from [GitHub releases](https://github.com/Autlantic/woocommerce-autlantic/releases). The zip vendors `autlantic/billing` (no Composer on the store).
 
 **Monorepo / development**
 
@@ -44,7 +44,7 @@ cd integrations/woocommerce
 composer install
 ```
 
-Symlink into `wp-content/plugins/autlantic-billing`, then activate. Requires WordPress **6.2+**, WooCommerce **8.0+**, PHP **8.1+**. Store currency **USD** or **USDC**.
+Symlink into `wp-content/plugins/autlantic-billing`, then activate. Requires WordPress **6.2+**, WooCommerce **8.0+**, PHP **8.1+**. Store currency **USD**, **USDC**, **EUR**, or **EURC**.
 
 Optional: [WooCommerce Subscriptions](https://woocommerce.com/products/woocommerce-subscriptions/) for week / month / year. Week and month support `intervalCount` 1–12; year stays every 1.
 
@@ -89,6 +89,14 @@ cd integrations/woocommerce && composer install
 php bin/unit.php
 bash bin/package.sh
 ```
+
+### 1.1.9
+
+EUR and EURC store currency settle EURC. Payment links and subscriptions send `settlementToken`. Ceiling copy names the store token. Webhook token mismatch holds the order.
+
+### 1.1.8
+
+Checkout uses the merchant hosted USDC ceiling from `GET /v1/account` (500 until KYC is approved). Gateway hides above that amount and cart/checkout shows the limit.
 
 ### 1.1.7
 
